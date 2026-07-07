@@ -1,10 +1,3 @@
-"""
-Exemple de fichier des environnements cibles, lu depuis GitLab.
-
-Ce fichier définit les clusters Kubernetes, namespaces, et paramètres spécifiques
-par environnement.
-"""
-
 environments:
   - name: dev
     cluster: https://kubernetes.dev.example.com

@@ -1,20 +1,7 @@
-"""
-Générateur de rapport de déploiement.
-"""
-
 from typing import Any, Dict, List
 
 
 def generate_report(deployment_plan: List[Dict[str, Any]]) -> str:
-    """
-    Génère un rapport textuel récapitulatif du déploiement.
-
-    Args:
-        deployment_plan: Liste des éléments du plan de déploiement.
-
-    Returns:
-        Rapport formaté en chaîne de caractères.
-    """
     lines = []
     lines.append("=" * 60)
     lines.append("RAPPORT DE DÉPLOIEMENT ARGOCD GITOPS")

@@ -1,14 +1,8 @@
-"""
-Exemple de fichier des composants à déployer, lu depuis GitLab.
-
-Ce fichier définit les composants applicatifs, leurs charts Helm, et les
-environnements sur lesquels ils doivent être déployés.
-"""
-
 components:
   - name: api
-    chart: mycharts/api-service
+    chart: api-service
     chart_version: "1.2.3"
+    chart_repo_url: "https://gitlab.example.com/team/api-chart"
     namespace: api
     environments:
       - dev
@@ -22,8 +16,9 @@ components:
         tag: "1.2.3"
 
   - name: web
-    chart: mycharts/web-app
+    chart: web-app
     chart_version: "2.0.0"
+    chart_repo_url: "https://gitlab.example.com/team/web-chart"
     namespace: web
     environments:
       - dev
@@ -34,10 +29,26 @@ components:
       replicaCount: 1
 
   - name: worker
-    chart: mycharts/background-worker
+    chart: background-worker
+    chart_repo_url: "https://gitlab.example.com/team/worker-chart"
     namespace: worker
     # Pas d'environments list => déployé sur tous les environnements définis
     values_files:
       - values/worker/base.yaml
     values_overrides:
       concurrency: 5
+
+  - name: shared-db
+    chart: postgresql
+    # Pas de chart_repo_url => utilisation du repo Helm par défaut configuré
+    # dans ArgoCD (défini dans la variable globale 'argocd.helm.repo_url' si
+    # vous souhaitez un fallback, ou laissé à la gestion du chart OCI/public).
+    namespace: database
+    environments:
+      - dev
+      - staging
+    values_files:
+      - values/db/base.yaml
+    values_overrides:
+      auth:
+        username: appuser

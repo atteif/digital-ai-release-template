@@ -2,7 +2,6 @@
 Client ArgoCD pour créer, synchroniser et surveiller des applications.
 """
 
-import base64
 import json
 import time
 import urllib.error
@@ -72,25 +71,31 @@ def test_connection(argocd_url: str, username: str, password: str) -> None:
     print(f"Connexion ArgoCD OK - utilisateur: {result.get('username', 'N/A')}")
 
 
-def _build_application_manifest(
-    app_name: str,
-    helm_repo_url: str,
+def build_application_manifest(
+    item: Dict[str, Any],
     target_revision: str,
-    chart: str,
-    chart_version: str,
-    destination_cluster: str,
-    destination_namespace: str,
-    argocd_project: str,
-    values_files: List[str],
-    values: Dict[str, Any],
-    annotations: Dict[str, str],
-    labels: Dict[str, str],
 ) -> Dict[str, Any]:
     """
     Construit le manifeste Application ArgoCD pour un chart Helm.
     """
+
+    app_name = item["application_name"]
+    chart_repo_url = item.get("chart_repo_url")
+    if not chart_repo_url:
+        raise ValueError(f"chart_repo_url manquant pour l'application {app_name}")
+
+    chart = item["component_chart"]
+    chart_version = item.get("component_chart_version")
+    values_files = item.get("values_files", [])
+    values = item.get("values", {})
+    annotations = item.get("annotations", {})
+    labels = item.get("labels", {})
+    destination_cluster = item["destination_cluster"]
+    destination_namespace = item["destination_namespace"]
+    argocd_project = item["argocd_project"]
+
     source = {
-        "repoURL": helm_repo_url,
+        "repoURL": chart_repo_url,
         "targetRevision": target_revision,
         "chart": chart,
         "helm": {
@@ -138,31 +143,25 @@ def deploy_applications(
     argocd_url: str,
     username: str,
     password: str,
-    helm_repo_url: str,
-    target_revision: str,
     deployment_plan: List[Dict[str, Any]],
+    target_revision: str,
     dry_run: bool = False,
 ) -> None:
     """
     Crée ou met à jour les applications ArgoCD selon le plan de déploiement.
+    Chaque application peut pointer vers un repo GitLab spécifique (mixed mode).
     """
     token = _get_auth_token(argocd_url, username, password)
 
     for item in deployment_plan:
         app_name = item["application_name"]
-        manifest = _build_application_manifest(
-            app_name=app_name,
-            helm_repo_url=helm_repo_url,
+        chart_repo_url = item.get("chart_repo_url")
+        if not chart_repo_url:
+            raise ValueError(f"chart_repo_url manquant pour l'application {app_name}")
+
+        manifest = build_application_manifest(
+            item=item,
             target_revision=target_revision,
-            chart=item["component_chart"],
-            chart_version=item.get("component_chart_version"),
-            destination_cluster=item["destination_cluster"],
-            destination_namespace=item["destination_namespace"],
-            argocd_project=item["argocd_project"],
-            values_files=item.get("values_files", []),
-            values=item.get("values", {}),
-            annotations=item.get("annotations", {}),
-            labels=item.get("labels", {}),
         )
 
         if dry_run:
@@ -171,7 +170,15 @@ def deploy_applications(
             continue
 
         # Vérifier si l'application existe déjà
-        existing = _api_request(argocd_url, token, f"/applications/{app_name}")
+        try:
+            existing = _api_request(argocd_url, token, f"/applications/{app_name}")
+        except RuntimeError as exc:
+            # L'application n'existe probablement pas (404)
+            if "404" in str(exc):
+                existing = None
+            else:
+                raise
+
         if existing and existing.get("metadata", {}).get("name") == app_name:
             print(f"Application {app_name} existe déjà, mise à jour...")
             _api_request(
@@ -191,7 +198,7 @@ def deploy_applications(
                 data=json.dumps({"application": manifest}).encode("utf-8"),
             )
 
-        print(f"Application {app_name} déployée avec succès")
+        print(f"Application {app_name} déployée avec succès depuis {chart_repo_url}")
 
 
 def sync_and_wait(

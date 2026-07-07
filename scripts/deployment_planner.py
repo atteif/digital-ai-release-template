@@ -1,41 +1,43 @@
-"""
-Planificateur de déploiement.
-Construit la matrice composants x environnements à déployer via ArgoCD.
-"""
-
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def build_deployment_plan(
     components: Dict[str, Any],
     environments: Dict[str, Any],
+    selected_components: Optional[List[str]] = None,
+    selected_environments: Optional[List[str]] = None,
+    default_gitlab_url: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """
-    Construit le plan de déploiement à partir des fichiers de configuration
-    lus depuis GitLab.
-
-    Args:
-        components: Contenu parsé de components.yaml.
-        environments: Contenu parsé de environments.yaml.
-
-    Returns:
-        Liste de dictionnaires, un par combinaison composant/environnement.
-    """
     plan = []
     components_list = components.get("components", [])
     environments_list = environments.get("environments", [])
 
+    selected_components_set = set(selected_components) if selected_components else None
+    selected_environments_set = set(selected_environments) if selected_environments else None
+
     for component in components_list:
         component_name = component["name"]
+
+        # Filtrage par composant sélectionné
+        if selected_components_set and component_name not in selected_components_set:
+            continue
+
         component_chart = component.get("chart", component_name)
         component_chart_version = component.get("chart_version", None)
         component_namespace = component.get("namespace", component_name)
         component_values_paths = component.get("values_files", [])
         component_values_overrides = component.get("values_overrides", {})
         component_enabled_envs = component.get("environments", [])
+        # Repo GitLab spécifique au composant (mixed mode)
+        component_chart_repo_url = component.get("chart_repo_url", default_gitlab_url)
 
         for env in environments_list:
             env_name = env["name"]
+
+            # Filtrage par environnement sélectionné
+            if selected_environments_set and env_name not in selected_environments_set:
+                continue
+
             # Si le composant liste des environnements spécifiques, on filtre
             if component_enabled_envs and env_name not in component_enabled_envs:
                 continue
@@ -59,6 +61,7 @@ def build_deployment_plan(
                     "component_name": component_name,
                     "component_chart": component_chart,
                     "component_chart_version": component_chart_version,
+                    "chart_repo_url": component_chart_repo_url,
                     "environment_name": env_name,
                     "destination_cluster": env_cluster,
                     "destination_namespace": env_namespace,
@@ -77,9 +80,6 @@ def filter_plan_by_environment(
     plan: List[Dict[str, Any]],
     environment_name: str,
 ) -> List[Dict[str, Any]]:
-    """
-    Filtre le plan de déploiement pour un environnement donné.
-    """
     return [item for item in plan if item["environment_name"] == environment_name]
 
 
@@ -98,7 +98,8 @@ if __name__ == "__main__":
         "components": [
             {
                 "name": "api",
-                "chart": "mycharts/api-service",
+                "chart": "api-service",
+                "chart_repo_url": "https://gitlab.example.com/group/api-chart",
                 "namespace": "api",
                 "environments": ["dev", "staging"],
                 "values_files": ["values/base.yaml"],
@@ -106,7 +107,8 @@ if __name__ == "__main__":
             },
             {
                 "name": "web",
-                "chart": "mycharts/web-app",
+                "chart": "web-app",
+                "chart_repo_url": "https://gitlab.example.com/group/web-chart",
                 "namespace": "web",
                 "values_files": ["values/base.yaml"],
                 "values_overrides": {},
@@ -119,4 +121,4 @@ if __name__ == "__main__":
             {"name": "staging", "cluster": "staging-cluster", "namespace": "staging"},
         ]
     }
-    print(build_deployment_plan(components, environments))
+    print(build_deployment_plan(components, environments, selected_components=["api"]))
