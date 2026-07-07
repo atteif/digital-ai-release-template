@@ -1,0 +1,43 @@
+"""
+Exemple de fichier des composants à déployer, lu depuis GitLab.
+
+Ce fichier définit les composants applicatifs, leurs charts Helm, et les
+environnements sur lesquels ils doivent être déployés.
+"""
+
+components:
+  - name: api
+    chart: mycharts/api-service
+    chart_version: "1.2.3"
+    namespace: api
+    environments:
+      - dev
+      - staging
+      - prod
+    values_files:
+      - values/api/base.yaml
+    values_overrides:
+      replicaCount: 2
+      image:
+        tag: "1.2.3"
+
+  - name: web
+    chart: mycharts/web-app
+    chart_version: "2.0.0"
+    namespace: web
+    environments:
+      - dev
+      - staging
+    values_files:
+      - values/web/base.yaml
+    values_overrides:
+      replicaCount: 1
+
+  - name: worker
+    chart: mycharts/background-worker
+    namespace: worker
+    # Pas d'environments list => déployé sur tous les environnements définis
+    values_files:
+      - values/worker/base.yaml
+    values_overrides:
+      concurrency: 5

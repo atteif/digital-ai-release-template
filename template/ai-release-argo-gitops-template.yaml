@@ -1,0 +1,208 @@
+# Digital.ai Release Template: AI ArgoCD GitOps Helm Deployer
+# Réutilisable - Lit les composants et environnements depuis GitLab
+# Prérequis: Variables de configuration Digital.ai Release pré-définies
+
+apiVersion: xl-release/v1
+kind: Templates
+metadata:
+  home: AI Release/ArgoCD GitOps
+spec:
+  - name: "AI ArgoCD GitOps Helm Deployer"
+    description: |
+      Template réutilisable pour déployer des composants Kubernetes via ArgoCD
+      en utilisant des charts Helm. Les composants et environnements sont
+      lus dynamiquement depuis un repository GitLab.
+    type: xlrelease.ReleaseTemplate
+    variables:
+      # Variables de configuration Digital.ai Release (pré-définies)
+      - name: gitlab_url
+        type: xlrelease.StringVariable
+        description: "URL du serveur GitLab (depuis la configuration globale)"
+        required: true
+      - name: gitlab_token
+        type: xlrelease.PasswordVariable
+        description: "Token d'accès GitLab (depuis la configuration globale)"
+        required: true
+      - name: gitlab_project_id
+        type: xlrelease.StringVariable
+        description: "ID du projet GitLab contenant les manifestes GitOps"
+        required: true
+      - name: gitlab_repo_ref
+        type: xlrelease.StringVariable
+        description: "Branche/tag/référence du repo GitLab"
+        value: "main"
+        required: true
+      - name: gitlab_components_path
+        type: xlrelease.StringVariable
+        description: "Chemin vers le fichier des composants dans le repo GitLab"
+        value: "config/components.yaml"
+        required: true
+      - name: gitlab_environments_path
+        type: xlrelease.StringVariable
+        description: "Chemin vers le fichier des environnements dans le repo GitLab"
+        value: "config/environments.yaml"
+        required: true
+      - name: argocd_url
+        type: xlrelease.StringVariable
+        description: "URL du serveur ArgoCD (depuis la configuration globale)"
+        required: true
+      - name: argocd_username
+        type: xlrelease.StringVariable
+        description: "Nom d'utilisateur ArgoCD (depuis la configuration globale)"
+        required: true
+      - name: argocd_password
+        type: xlrelease.PasswordVariable
+        description: "Mot de passe ArgoCD (depuis la configuration globale)"
+        required: true
+      - name: argocd_helm_repo_url
+        type: xlrelease.StringVariable
+        description: "URL du repository Helm (depuis la configuration globale)"
+        required: true
+      - name: argocd_target_revision
+        type: xlrelease.StringVariable
+        description: "Révision du chart Helm à déployer"
+        value: "HEAD"
+        required: true
+      - name: dry_run
+        type: xlrelease.BooleanVariable
+        description: "Exécuter en mode dry-run sans déploiement réel"
+        value: false
+        required: true
+
+    phases:
+      - name: "1. Discovery"
+        tasks:
+          - name: "Lire les composants depuis GitLab"
+            type: xlrelease.PythonScript
+            description: "Récupère et parse la liste des composants depuis le repo GitLab"
+            script: |
+              import scripts.gitlab_reader as gr
+              result = gr.read_gitlab_file(
+                  releaseVariables["gitlab_url"],
+                  releaseVariables["gitlab_token"],
+                  releaseVariables["gitlab_project_id"],
+                  releaseVariables["gitlab_repo_ref"],
+                  releaseVariables["gitlab_components_path"]
+              )
+              releaseVariables["components_raw"] = result["content"]
+              releaseVariables["components_yaml"] = result["parsed"]
+              print("Composants lus avec succès:")
+              print(result["parsed"])
+
+          - name: "Lire les environnements depuis GitLab"
+            type: xlrelease.PythonScript
+            description: "Récupère et parse la liste des environnements depuis le repo GitLab"
+            script: |
+              import scripts.gitlab_reader as gr
+              result = gr.read_gitlab_file(
+                  releaseVariables["gitlab_url"],
+                  releaseVariables["gitlab_token"],
+                  releaseVariables["gitlab_project_id"],
+                  releaseVariables["gitlab_repo_ref"],
+                  releaseVariables["gitlab_environments_path"]
+              )
+              releaseVariables["environments_raw"] = result["content"]
+              releaseVariables["environments_yaml"] = result["parsed"]
+              print("Environnements lus avec succès:")
+              print(result["parsed"])
+
+          - name: "Générer le plan de déploiement"
+            type: xlrelease.PythonScript
+            description: "Crée la matrice composants x environnements et génère les tâches de déploiement"
+            script: |
+              import json
+              import scripts.deployment_planner as dp
+              plan = dp.build_deployment_plan(
+                  releaseVariables["components_yaml"],
+                  releaseVariables["environments_yaml"]
+              )
+              releaseVariables["deployment_plan_json"] = json.dumps(plan)
+              print("Plan de déploiement généré:")
+              print(json.dumps(plan, indent=2))
+
+      - name: "2. Pré-validation"
+        tasks:
+          - name: "Valider les fichiers de configuration GitLab"
+            type: xlrelease.PythonScript
+            description: "Vérifie la cohérence des composants et environnements"
+            script: |
+              import scripts.validator as val
+              val.validate_deployment_plan(
+                  releaseVariables["components_yaml"],
+                  releaseVariables["environments_yaml"]
+              )
+              print("Validation OK")
+
+          - name: "Vérifier la connexion ArgoCD"
+            type: xlrelease.PythonScript
+            description: "Teste l'authentification et la disponibilité d'ArgoCD"
+            script: |
+              import scripts.argocd_client as ac
+              ac.test_connection(
+                  releaseVariables["argocd_url"],
+                  releaseVariables["argocd_username"],
+                  releaseVariables["argocd_password"]
+              )
+              print("Connexion ArgoCD OK")
+
+      - name: "3. Déploiement ArgoCD"
+        tasks:
+          - name: "Déployer les applications ArgoCD"
+            type: xlrelease.PythonScript
+            description: "Crée/Met à jour les applications ArgoCD pour chaque composant/environnement"
+            script: |
+              import json
+              import scripts.argocd_client as ac
+              plan = json.loads(releaseVariables["deployment_plan_json"])
+              ac.deploy_applications(
+                  argocd_url=releaseVariables["argocd_url"],
+                  username=releaseVariables["argocd_username"],
+                  password=releaseVariables["argocd_password"],
+                  helm_repo_url=releaseVariables["argocd_helm_repo_url"],
+                  target_revision=releaseVariables["argocd_target_revision"],
+                  deployment_plan=plan,
+                  dry_run=releaseVariables["dry_run"]
+              )
+              print("Déploiement ArgoCD terminé")
+
+          - name: "Synchroniser et attendre la santé"
+            type: xlrelease.PythonScript
+            description: "Déclenche la synchronisation ArgoCD et attend que les applications soient Healthy"
+            script: |
+              import json
+              import scripts.argocd_client as ac
+              plan = json.loads(releaseVariables["deployment_plan_json"])
+              ac.sync_and_wait(
+                  argocd_url=releaseVariables["argocd_url"],
+                  username=releaseVariables["argocd_username"],
+                  password=releaseVariables["argocd_password"],
+                  deployment_plan=plan,
+                  dry_run=releaseVariables["dry_run"]
+              )
+              print("Toutes les applications sont synchronisées et healthy")
+
+      - name: "4. Post-déploiement"
+        tasks:
+          - name: "Générer le rapport de déploiement"
+            type: xlrelease.PythonScript
+            description: "Génère un récapitulatif du déploiement"
+            script: |
+              import json
+              import scripts.reporter as rep
+              plan = json.loads(releaseVariables["deployment_plan_json"])
+              report = rep.generate_report(plan)
+              releaseVariables["deployment_report"] = report
+              print(report)
+
+          - name: "Notifier les équipes"
+            type: xlrelease.NotificationTask
+            description: "Envoie un email de notification"
+            subject: "Déploiement ArgoCD terminé - ${release.title}"
+            body: |
+              Le déploiement GitOps a été exécuté avec succès.
+
+              Rapport:
+              ${deployment_report}
+
+              Cordialement,
+              Digital.ai Release

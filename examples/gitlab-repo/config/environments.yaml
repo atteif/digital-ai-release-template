@@ -1,0 +1,50 @@
+"""
+Exemple de fichier des environnements cibles, lu depuis GitLab.
+
+Ce fichier définit les clusters Kubernetes, namespaces, et paramètres spécifiques
+par environnement.
+"""
+
+environments:
+  - name: dev
+    cluster: https://kubernetes.dev.example.com
+    namespace: dev
+    argocd_project: default
+    helm_values:
+      replicaCount: 1
+      ingress:
+        enabled: false
+    annotations:
+      argocd.argoproj.io/sync-wave: "1"
+    labels:
+      env: dev
+
+  - name: staging
+    cluster: https://kubernetes.staging.example.com
+    namespace: staging
+    argocd_project: default
+    helm_values:
+      replicaCount: 2
+      ingress:
+        enabled: true
+        host: staging.example.com
+    annotations:
+      argocd.argoproj.io/sync-wave: "2"
+    labels:
+      env: staging
+
+  - name: prod
+    cluster: https://kubernetes.prod.example.com
+    namespace: prod
+    argocd_project: production
+    helm_values:
+      replicaCount: 3
+      ingress:
+        enabled: true
+        host: app.example.com
+      podDisruptionBudget:
+        enabled: true
+    annotations:
+      argocd.argoproj.io/sync-wave: "3"
+    labels:
+      env: prod

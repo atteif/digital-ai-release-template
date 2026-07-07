@@ -1,0 +1,54 @@
+"""
+Configuration des variables globales Digital.ai Release.
+
+Ces variables sont pré-définies dans le serveur Digital.ai Release et accessibles
+en tant que "Configuration" (anciennement "Shared Configuration" ou "Global Variables").
+
+Elles sont référencées par le template via les variables de release, mais leur valeur
+est stockée au niveau serveur pour éviter de les répéter dans chaque release.
+
+Pour les configurer dans Digital.ai Release:
+1. Aller dans Settings > Configuration
+2. Créer les variables suivantes de type 'Configuration' ou 'Variable'
+3. Les lier au template via les variables de release correspondantes
+"""
+
+---
+# Connexion GitLab
+configuration:
+  - name: "gitlab.url"
+    type: "xlrelease.StringVariable"
+    value: "https://gitlab.example.com"
+    description: "URL publique du serveur GitLab"
+
+  - name: "gitlab.token"
+    type: "xlrelease.PasswordVariable"
+    value: "${glpat-xxxxxx}"
+    description: "Token d'accès GitLab avec portée read_repository, read_api"
+
+  - name: "gitlab.default_project_id"
+    type: "xlrelease.StringVariable"
+    value: "my-group/my-gitops-project"
+    description: "ID ou path encodé du projet GitLab GitOps par défaut"
+
+# Connexion ArgoCD
+  - name: "argocd.url"
+    type: "xlrelease.StringVariable"
+    value: "https://argocd.example.com"
+    description: "URL publique du serveur ArgoCD"
+
+  - name: "argocd.username"
+    type: "xlrelease.StringVariable"
+    value: "admin"
+    description: "Nom d'utilisateur ArgoCD"
+
+  - name: "argocd.password"
+    type: "xlrelease.PasswordVariable"
+    value: "${admin-password}"
+    description: "Mot de passe ou token d'API ArgoCD"
+
+# Helm
+  - name: "argocd.helm.repo_url"
+    type: "xlrelease.StringVariable"
+    value: "https://charts.example.com/mycharts"
+    description: "URL du repository Helm utilisé par ArgoCD"
