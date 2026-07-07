@@ -1,0 +1,33 @@
+apiVersion: xl-release/v1
+kind: Templates
+metadata:
+  home: AI Release/ArgoCD GitOps
+spec:
+  - name: "AI ArgoCD GitOps Helm Deployer - Test"
+    description: Version test pour valider l'import YAML.
+    type: xlrelease.ReleaseTemplate
+    variables:
+      - name: gitlab_config_project_id
+        type: xlrelease.StringVariable
+        label: "Project ID"
+        required: true
+
+      - name: gitlab_config_ref
+        type: xlrelease.StringVariable
+        label: "Ref"
+        value: "main"
+
+      - name: selected_components
+        type: xlrelease.StringVariable
+        label: "Composants"
+        value: ""
+
+    phases:
+      - name: "Test"
+        tasks:
+          - name: "Hello"
+            type: xlrelease.PythonScript
+            description: "Test simple"
+            script: |
+              print("Hello from template")
+              releaseVariables["test_result"] = "OK"
