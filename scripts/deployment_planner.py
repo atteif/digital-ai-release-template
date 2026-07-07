@@ -1,3 +1,9 @@
+"""
+Planificateur de déploiement.
+Construit la matrice composants x environnements à déployer via ArgoCD.
+Filtre selon les composants et environnements sélectionnés par l'utilisateur.
+"""
+
 from typing import Any, Dict, List, Optional
 
 
@@ -8,6 +14,21 @@ def build_deployment_plan(
     selected_environments: Optional[List[str]] = None,
     default_gitlab_url: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
+    """
+    Construit le plan de déploiement à partir des fichiers de configuration
+    lus depuis GitLab, en filtrant les composants et environnements sélectionnés.
+
+    Args:
+        components: Contenu parsé de components.yaml.
+        environments: Contenu parsé de environments.yaml.
+        selected_components: Noms des composants à déployer (None => tous).
+        selected_environments: Noms des environnements cibles (None => tous).
+        default_gitlab_url: URL GitLab par défaut si un composant n'a pas de
+            chart_repo_url spécifique.
+
+    Returns:
+        Liste de dictionnaires, un par combinaison composant/environnement retenue.
+    """
     plan = []
     components_list = components.get("components", [])
     environments_list = environments.get("environments", [])
@@ -80,6 +101,9 @@ def filter_plan_by_environment(
     plan: List[Dict[str, Any]],
     environment_name: str,
 ) -> List[Dict[str, Any]]:
+    """
+    Filtre le plan de déploiement pour un environnement donné.
+    """
     return [item for item in plan if item["environment_name"] == environment_name]
 
 

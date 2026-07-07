@@ -1,3 +1,8 @@
+"""
+Module de lecture de fichiers depuis GitLab.
+Utilisé par le template Digital.ai Release pour lire les composants et environnements.
+"""
+
 import json
 import urllib.parse
 import urllib.request
@@ -13,6 +18,20 @@ def read_gitlab_file(
     ref: str,
     file_path: str,
 ) -> Dict[str, Any]:
+    """
+    Lit un fichier YAML depuis un repository GitLab et retourne son contenu
+    brut et sa version parsée.
+
+    Args:
+        gitlab_url: URL de base du serveur GitLab (ex: https://gitlab.example.com).
+        gitlab_token: Token d'accès personnel ou de projet.
+        project_id: ID ou path encodé du projet GitLab.
+        ref: Branche, tag ou commit.
+        file_path: Chemin du fichier dans le repo.
+
+    Returns:
+        Dictionnaire avec les clés 'content' (str) et 'parsed' (dict/list).
+    """
     # Encodage du path et du project_id
     encoded_path = urllib.parse.quote(file_path, safe="")
     encoded_project_id = urllib.parse.quote(str(project_id), safe="")
@@ -50,6 +69,19 @@ def list_gitlab_directory(
     ref: str,
     directory_path: str,
 ) -> list:
+    """
+    Liste les fichiers d'un répertoire GitLab.
+
+    Args:
+        gitlab_url: URL de base du serveur GitLab.
+        gitlab_token: Token d'accès.
+        project_id: ID ou path encodé du projet GitLab.
+        ref: Branche, tag ou commit.
+        directory_path: Chemin du répertoire dans le repo.
+
+    Returns:
+        Liste de dictionnaires décrivant les fichiers du répertoire.
+    """
     encoded_project_id = urllib.parse.quote(str(project_id), safe="")
     encoded_dir = urllib.parse.quote(directory_path.strip("/"), safe="")
     endpoint = (
