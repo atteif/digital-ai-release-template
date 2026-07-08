@@ -1,0 +1,112 @@
+apiVersion: xl-release/v1
+kind: Templates
+spec:
+- template: "GitOps Components Loader (minimal, Jython)"
+  description: |
+    Template minimal (etape 1) : charge la liste des composants a deployer
+    depuis un fichier YAML heberge sur GitLab, via un script Jython.
+    Le serveur GitLab est fourni par une variable de folder et resolu via
+    configurationApi.
+  variables:
+    # ---------- Connexion GitLab (variable de folder) ----------
+    - type: xlrelease.StringVariable
+      key: gitlabServer
+      label: "GitLab Server"
+      description: "Variable de folder (CI GitLab) resolue via configurationApi en Phase 1"
+      requiresValue: false
+      showOnReleaseStart: false
+
+    # ---------- Localisation du fichier de composants ----------
+    - type: xlrelease.StringVariable
+      key: gitlabProjectId
+      label: "GitLab project id"
+      description: "ID numerique du projet GitLab (ex: 12345)"
+      requiresValue: true
+      showOnReleaseStart: true
+    - type: xlrelease.StringVariable
+      key: gitlabBranch
+      label: "GitLab branch"
+      defaultValue: "main"
+      requiresValue: false
+      showOnReleaseStart: true
+    - type: xlrelease.StringVariable
+      key: componentsFilePath
+      label: "Components YAML path"
+      description: "Chemin du fichier YAML des composants dans le depot GitLab"
+      defaultValue: "components.yaml"
+      requiresValue: false
+      showOnReleaseStart: true
+
+    # ---------- Sortie ----------
+    - type: xlrelease.StringVariable
+      key: components
+      label: "Loaded components (JSON)"
+      description: "Composants charges depuis GitLab, stockes en JSON"
+      requiresValue: false
+      showOnReleaseStart: false
+
+  phases:
+    - phase: "1. Load Components"
+      tasks:
+        - name: "Fetch & parse components YAML from GitLab"
+          type: xlrelease.ScriptTask
+          description: |
+            Recupere le fichier YAML des composants depuis GitLab (API v4)
+            et le parse pour alimenter la variable 'components' (JSON).
+            Schema YAML attendu :
+              components:
+                - name: frontend
+                  chart: charts/frontend
+                  namespace: frontend
+                  imageTag: v1.2.3
+          script: |
+            # -*- coding: utf-8 -*-
+            # Etape 1 (minimal) : charger les composants depuis un YAML GitLab
+            # via l'API GitLab + configurationApi.
+
+            from com.xebialabs.xlrelease.http import HttpRequest
+            from org.yaml.snakeyaml import Yaml
+            from com.xhaus.jyson import JysonCodec
+            import urllib
+
+            # 1) Resolution du serveur GitLab (variable de folder -> configurationApi)
+            gitlab_id = releaseVariables['gitlabServer']
+            gitlabCi = configurationApi.getConfigurationItem(gitlab_id)
+            # Acces aux proprietes du CI. Ajuster si besoin : gitlabCi.getUrl() / .getToken()
+            gitlab_url = gitlabCi['url']
+            gitlab_token = gitlabCi['token']
+
+            # 2) URL de l'API GitLab (fichier brut)
+            project_id = releaseVariables['gitlabProjectId']
+            branch = releaseVariables['gitlabBranch']
+            file_path = releaseVariables['componentsFilePath']
+            encoded_path = urllib.quote(file_path, safe='')
+            api_url = "%s/api/v4/projects/%s/repository/files/%s/raw?ref=%s" % (
+                gitlab_url.rstrip('/'), str(project_id), encoded_path, branch)
+
+            # 3) Appel API GitLab (header PRIVATE-TOKEN)
+            headers = {'PRIVATE-TOKEN': gitlab_token}
+            request = HttpRequest(gitlabCi, None, None)
+            response = request.get(api_url, headers=headers)
+
+            if response.status != 200:
+                print "Statut HTTP : %s" % response.status
+                print response.response
+                raise Exception("Echec de la recuperation du fichier de composants sur GitLab")
+
+            raw_yaml = response.response
+
+            # 4) Parsing YAML (SnakeYAML)
+            data = Yaml().load(raw_yaml)
+            java_components = (data.get('components') if data else None) or []
+
+            # 5) Conversion en structure Python + stockage JSON
+            components = []
+            for c in java_components:
+                comp = {}
+                for k in c.keySet():
+                    comp[str(k)] = c.get(k)
+                components.append(comp)
+
+            releaseVariables['components'] = JysonCodec().encode(components)
+            print "Composants charges depuis GitLab : %s" % [c['name'] for c in components]
