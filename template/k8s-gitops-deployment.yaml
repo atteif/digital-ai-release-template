@@ -5,13 +5,27 @@ spec:
   description: |
     Template de déploiement GitOps sur Kubernetes via Helm & ArgoCD.
     Pipeline séquentiel dev -> staging -> prod, chaque environnement en phase
-    avec sa propre gate de validation. Les plugins ArgoCD sont préconfigurés.
-  labels:
-  - gitops
-  - kubernetes
-  - argocd
-  - helm
+    avec sa propre gate de validation. Les plugins ArgoCD/GitLab sont préconfigurés.
+    Les connexions outils (ArgoCD Server, GitLab Server) sont sélectionnées au
+    démarrage via une tâche d'initialisation (aucune valeur codée en dur).
   variables:
+    # ---------- Connexions outils (référencées depuis Configuration > Connections) ----------
+    # Type CI => liste déroulante des serveurs configurés. Si votre version n'accepte
+    # pas les variables de type CI, remplacez par xlrelease.StringVariable et saisissez
+    # le titre de la connexion.
+    - type: argocd.Server
+      key: argocdServer
+      label: "ArgoCD Server"
+      description: "Connexion ArgoCD configurée (Configuration > Connections)"
+      requiresValue: true
+      showOnReleaseStart: false
+    - type: gitlab.Server
+      key: gitlabServer
+      label: "GitLab Server"
+      description: "Connexion GitLab configurée (Configuration > Connections) - utilisée par les tâches GitLab (ex: MR de bump de version)"
+      requiresValue: false
+      showOnReleaseStart: false
+
     # ---------- Source GitOps / Helm ----------
     - type: xlrelease.StringVariable
       key: gitRepositoryUrl
@@ -34,18 +48,11 @@ spec:
     - type: xlrelease.StringVariable
       key: imageTag
       label: "Image tag to deploy"
-      description: "Tag de l'image à déployer (injecté en Helm parameter image.tag)"
+      description: "Tag de l'image à déployer (injecté en Helm values image.tag)"
       requiresValue: true
       showOnReleaseStart: true
 
     # ---------- ArgoCD / cluster ----------
-    - type: xlrelease.StringVariable
-      key: argocdServer
-      label: "ArgoCD server connection"
-      description: "Titre de la connexion 'ArgoCD: Server' configurée dans Release"
-      defaultValue: "ArgoCD"
-      requiresValue: false
-      showOnReleaseStart: true
     - type: xlrelease.StringVariable
       key: argocdProject
       label: "ArgoCD project"
@@ -90,9 +97,25 @@ spec:
 
   phases:
     # =====================================================================
+    # PHASE 0 — INITIALIZATION (sélection des connexions configurées)
+    # =====================================================================
+    - phase: "0. Initialization"
+      tasks:
+        - name: "Initialize tool connections"
+          type: xlrelease.UserInputTask
+          description: |
+            Renseigner les connexions outils configurées dans Release
+            (Configuration > Connections) :
+              - ArgoCD Server : serveur ArgoCD utilisé pour le déploiement GitOps
+              - GitLab Server : accès au repo GitOps (pour une future étape de bump de version)
+          variables:
+            - argocdServer
+            - gitlabServer
+
+    # =====================================================================
     # PHASE 1 — DEV
     # =====================================================================
-    - name: "1. Deploy to DEV"
+    - phase: "1. Deploy to DEV"
       tasks:
         - name: "DEV - Create or Update ArgoCD Application"
           type: argocd.CreateOrUpdateApplication
@@ -104,10 +127,11 @@ spec:
           repoUrl: "${gitRepositoryUrl}"
           path: "${helmChartPath}"
           targetRevision: "${gitBranch}"
-          # Override du tag d'image via Helm parameters (précedence maxi)
-          helmParameters:
-            - name: "image.tag"
-              value: "${imageTag}"
+          # Override du tag d'image via Helm values (inline YAML, format DSL valide)
+          # Alternative en précédence maxi : helmParameters (liste key/value) selon version plugin
+          values: |
+            image:
+              tag: "${imageTag}"
           upsert: true
           autoCreateNamespace: true
           autoSync: false
@@ -142,7 +166,7 @@ spec:
     # =====================================================================
     # PHASE 2 — STAGING
     # =====================================================================
-    - name: "2. Deploy to STAGING"
+    - phase: "2. Deploy to STAGING"
       tasks:
         - name: "STAGING - Create or Update ArgoCD Application"
           type: argocd.CreateOrUpdateApplication
@@ -154,9 +178,9 @@ spec:
           repoUrl: "${gitRepositoryUrl}"
           path: "${helmChartPath}"
           targetRevision: "${gitBranch}"
-          helmParameters:
-            - name: "image.tag"
-              value: "${imageTag}"
+          values: |
+            image:
+              tag: "${imageTag}"
           upsert: true
           autoCreateNamespace: true
           autoSync: false
@@ -191,7 +215,7 @@ spec:
     # =====================================================================
     # PHASE 3 — PROD
     # =====================================================================
-    - name: "3. Deploy to PROD"
+    - phase: "3. Deploy to PROD"
       tasks:
         - name: "PROD - Create or Update ArgoCD Application"
           type: argocd.CreateOrUpdateApplication
@@ -203,9 +227,9 @@ spec:
           repoUrl: "${gitRepositoryUrl}"
           path: "${helmChartPath}"
           targetRevision: "${gitBranch}"
-          helmParameters:
-            - name: "image.tag"
-              value: "${imageTag}"
+          values: |
+            image:
+              tag: "${imageTag}"
           upsert: true
           autoCreateNamespace: true
           autoSync: false
@@ -235,7 +259,7 @@ spec:
     # =====================================================================
     # PHASE 4 — NOTIFICATION
     # =====================================================================
-    - name: "4. Notify"
+    - phase: "4. Notify"
       tasks:
         - name: "Notify deployment complete"
           type: xlrelease.NotificationTask
