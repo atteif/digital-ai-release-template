@@ -1,0 +1,250 @@
+apiVersion: xl-release/v1
+kind: Templates
+spec:
+- template: "Kubernetes GitOps Deployment (Helm + ArgoCD)"
+  description: |
+    Template de déploiement GitOps sur Kubernetes via Helm & ArgoCD.
+    Pipeline séquentiel dev -> staging -> prod, chaque environnement en phase
+    avec sa propre gate de validation. Les plugins ArgoCD sont préconfigurés.
+  labels:
+  - gitops
+  - kubernetes
+  - argocd
+  - helm
+  variables:
+    # ---------- Source GitOps / Helm ----------
+    - type: xlrelease.StringVariable
+      key: gitRepositoryUrl
+      label: "GitOps repository URL"
+      description: "URL du dépôt Git contenant le Helm chart / les manifests"
+      requiresValue: true
+      showOnReleaseStart: true
+    - type: xlrelease.StringVariable
+      key: gitBranch
+      label: "Git branch / target revision"
+      defaultValue: "main"
+      requiresValue: false
+      showOnReleaseStart: true
+    - type: xlrelease.StringVariable
+      key: helmChartPath
+      label: "Path to Helm chart in repo"
+      description: "Chemin vers le chart (ex: charts/myapp)"
+      requiresValue: true
+      showOnReleaseStart: true
+    - type: xlrelease.StringVariable
+      key: imageTag
+      label: "Image tag to deploy"
+      description: "Tag de l'image à déployer (injecté en Helm parameter image.tag)"
+      requiresValue: true
+      showOnReleaseStart: true
+
+    # ---------- ArgoCD / cluster ----------
+    - type: xlrelease.StringVariable
+      key: argocdServer
+      label: "ArgoCD server connection"
+      description: "Titre de la connexion 'ArgoCD: Server' configurée dans Release"
+      defaultValue: "ArgoCD"
+      requiresValue: false
+      showOnReleaseStart: true
+    - type: xlrelease.StringVariable
+      key: argocdProject
+      label: "ArgoCD project"
+      defaultValue: "default"
+      requiresValue: false
+    - type: xlrelease.StringVariable
+      key: clusterUrl
+      label: "Target cluster URL"
+      defaultValue: "https://kubernetes.default.svc"
+      requiresValue: false
+    - type: xlrelease.StringVariable
+      key: applicationBaseName
+      label: "Application base name"
+      description: "Nom de base ; chaque env ajoute un suffixe (-dev, -staging, -prod)"
+      requiresValue: true
+      showOnReleaseStart: true
+
+    # ---------- Namespaces par environnement ----------
+    - type: xlrelease.StringVariable
+      key: devNamespace
+      label: "DEV namespace"
+      defaultValue: "dev"
+      requiresValue: false
+    - type: xlrelease.StringVariable
+      key: stagingNamespace
+      label: "STAGING namespace"
+      defaultValue: "staging"
+      requiresValue: false
+    - type: xlrelease.StringVariable
+      key: prodNamespace
+      label: "PROD namespace"
+      defaultValue: "prod"
+      requiresValue: false
+
+    # ---------- Sortie ----------
+    - type: xlrelease.StringVariable
+      key: deployedRevision
+      label: "Last synced revision"
+      description: "Révision synchronisée par ArgoCD (remplie automatiquement)"
+      requiresValue: false
+      showOnReleaseStart: false
+
+  phases:
+    # =====================================================================
+    # PHASE 1 — DEV
+    # =====================================================================
+    - name: "1. Deploy to DEV"
+      tasks:
+        - name: "DEV - Create or Update ArgoCD Application"
+          type: argocd.CreateOrUpdateApplication
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-dev"
+          projectName: "${argocdProject}"
+          clusterUrl: "${clusterUrl}"
+          namespace: "${devNamespace}"
+          repoUrl: "${gitRepositoryUrl}"
+          path: "${helmChartPath}"
+          targetRevision: "${gitBranch}"
+          # Override du tag d'image via Helm parameters (précedence maxi)
+          helmParameters:
+            - name: "image.tag"
+              value: "${imageTag}"
+          upsert: true
+          autoCreateNamespace: true
+          autoSync: false
+          selfHeal: true
+          pruneResources: true
+
+        - name: "DEV - Sync Application"
+          type: argocd.SyncApplication
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-dev"
+          waitForSync: true
+          pruneResources: true
+          maxRetries: 3
+          retryWaitTime: 30
+          variableMapping:
+            pythonScript.revision: "${deployedRevision}"
+
+        - name: "DEV - Wait for Healthy"
+          type: argocd.WaitForStatus
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-dev"
+          expectedSyncStatus: "Synced"
+          expectedHealthStatus: "Healthy"
+          maxRetries: 20
+          retryWaitTime: 15
+
+        - name: "DEV - Validation Gate"
+          type: xlrelease.GateTask
+          description: "Valider le déploiement DEV avant de passer en STAGING"
+          owner: "admin"
+
+    # =====================================================================
+    # PHASE 2 — STAGING
+    # =====================================================================
+    - name: "2. Deploy to STAGING"
+      tasks:
+        - name: "STAGING - Create or Update ArgoCD Application"
+          type: argocd.CreateOrUpdateApplication
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-staging"
+          projectName: "${argocdProject}"
+          clusterUrl: "${clusterUrl}"
+          namespace: "${stagingNamespace}"
+          repoUrl: "${gitRepositoryUrl}"
+          path: "${helmChartPath}"
+          targetRevision: "${gitBranch}"
+          helmParameters:
+            - name: "image.tag"
+              value: "${imageTag}"
+          upsert: true
+          autoCreateNamespace: true
+          autoSync: false
+          selfHeal: true
+          pruneResources: true
+
+        - name: "STAGING - Sync Application"
+          type: argocd.SyncApplication
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-staging"
+          waitForSync: true
+          pruneResources: true
+          maxRetries: 3
+          retryWaitTime: 30
+          variableMapping:
+            pythonScript.revision: "${deployedRevision}"
+
+        - name: "STAGING - Wait for Healthy"
+          type: argocd.WaitForStatus
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-staging"
+          expectedSyncStatus: "Synced"
+          expectedHealthStatus: "Healthy"
+          maxRetries: 20
+          retryWaitTime: 15
+
+        - name: "STAGING - Validation Gate"
+          type: xlrelease.GateTask
+          description: "Valider le déploiement STAGING avant la PROD"
+          owner: "admin"
+
+    # =====================================================================
+    # PHASE 3 — PROD
+    # =====================================================================
+    - name: "3. Deploy to PROD"
+      tasks:
+        - name: "PROD - Create or Update ArgoCD Application"
+          type: argocd.CreateOrUpdateApplication
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-prod"
+          projectName: "${argocdProject}"
+          clusterUrl: "${clusterUrl}"
+          namespace: "${prodNamespace}"
+          repoUrl: "${gitRepositoryUrl}"
+          path: "${helmChartPath}"
+          targetRevision: "${gitBranch}"
+          helmParameters:
+            - name: "image.tag"
+              value: "${imageTag}"
+          upsert: true
+          autoCreateNamespace: true
+          autoSync: false
+          selfHeal: true
+          pruneResources: true
+
+        - name: "PROD - Sync Application"
+          type: argocd.SyncApplication
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-prod"
+          waitForSync: true
+          pruneResources: true
+          maxRetries: 3
+          retryWaitTime: 30
+          variableMapping:
+            pythonScript.revision: "${deployedRevision}"
+
+        - name: "PROD - Wait for Healthy"
+          type: argocd.WaitForStatus
+          server: "${argocdServer}"
+          applicationName: "${applicationBaseName}-prod"
+          expectedSyncStatus: "Synced"
+          expectedHealthStatus: "Healthy"
+          maxRetries: 20
+          retryWaitTime: 15
+
+    # =====================================================================
+    # PHASE 4 — NOTIFICATION
+    # =====================================================================
+    - name: "4. Notify"
+      tasks:
+        - name: "Notify deployment complete"
+          type: xlrelease.NotificationTask
+          addresses:
+            - "devops-team@example.com"
+          subject: "Deployment ${applicationBaseName} ${imageTag} completed"
+          body: |
+            Déploiement GitOps terminé avec succès.
+            Application : ${applicationBaseName}
+            Tag image   : ${imageTag}
+            Révision    : ${deployedRevision}
+            Environnements : dev -> staging -> prod
