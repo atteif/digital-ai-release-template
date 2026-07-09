@@ -1,119 +1,62 @@
-# Digital.ai Release — Architecture Bootstrapper Sans Accès Administration
+# Digital.ai Release — Générateur Dynamique de Tâches (Étape 1)
 
-Cette architecture est conçue spécifiquement pour les environnements de production sécurisés où **vous n'avez pas l'accès console d'administration** pour exécuter `xl apply`.
+Ce dépôt marque le démarrage de notre projet **à partir de zéro**. 
 
-Elle vous permet d'avoir un template Digital.ai Release **stable à 100%** (que vous configurez une seule fois via l'interface graphique standard) qui délègue l'intégralité de son intelligence et de sa logique de déploiement à vos scripts Python hébergés de manière sécurisée sur **GitLab**.
-
----
-
-## 📐 Architecture de la Solution
-
-```text
-  Digital.ai Release GUI
-┌────────────────────────┐
-│  Template de Release   │
-│  (Créé 1 seule fois)   │
-│                        │
-│  Tâche Script (Jython) │
-│  ┌──────────────────┐  │
-│  │   bootstrap.py   │  │
-│  └────────┬─────────┘  │
-└───────────┼────────────┘
-            │
-            │ 1. Télécharge les scripts à la volée via API
-            ▼
-┌────────────────────────────────────────────────────────┐
-│                      Dépôt GitLab                      │
-│                                                        │
-│   ├── 📄 init.py           <-- Chargement des variables│
-│   ├── 📄 main.py           <-- Orchestration principale│
-│   ├── 📄 deploy_argocd.py  <-- Déploiement ArgoCD      │
-│   ├── 📄 deploy_custom.py  <-- Déploiement Custom API  │
-│   └── 📄 common.py         <-- Fonctions partagées     │
-└────────────────────────────────────────────────────────┘
-```
+L'objectif de cette première étape est d'implémenter un script Jython ultra-simple qui :
+1.  Récupère les variables saisies par l'utilisateur lors du démarrage d'une release.
+2.  Génère dynamiquement **une nouvelle phase** de déploiement.
+3.  Génère **automatiquement une série de tâches** (manuelles et automatisées) pour chaque application spécifiée par l'utilisateur.
 
 ---
 
-## 📦 Les Fichiers Présents dans votre Workspace
+## 🛠️ Le Code Source : `generate_deployment_tasks.py`
 
-### 1. À stocker sur GitLab :
-Ces fichiers doivent être déposés à la racine de la branche principale (ex: `main`) de votre projet GitLab :
-*   **`init.py`** : Chargé d'extraire de façon dynamique les variables configurées au niveau du Dossier / Template Digital.ai, de les valider, et de les structurer sous forme de dictionnaire Python.
-*   **`main.py`** : L'aiguilleur principal de votre déploiement. Il appelle `init.py` puis appelle le script de déploiement adapté selon votre sélection (`DEPLOY_TYPE`).
-*   **`deploy_argocd.py`** : Logique de synchronisation et de surveillance active (polling) de l'application sur ArgoCD.
-*   **`deploy_custom.py`** : Logique alternative pour vos déploiements par webhook / API custom.
-*   **`common.py`** : Module de fonctions transverses (par exemple, notifications formatées sur Slack).
+Le script utilise les API de bas niveau de Digital.ai Release (`phaseApi` et `taskApi`) pour manipuler la release en cours d'exécution.
 
-### 2. À copier dans Digital.ai Release :
-*   **`bootstrap.py`** : Le chargeur d'amorçage. C'est l'unique fichier à copier-coller dans votre tâche de type Script (Jython) sur la console web de Digital.ai.
+### Fonctionnalités du script :
+*   **Découpage dynamique** : Il prend une chaîne d'applications séparées par des virgules (ex: `web-portal, payment-api`) et la convertit en liste Python.
+*   **Création de Phase** : Il crée une phase nommée `Déploiement Dynamique - [ENVIRONNEMENT]`.
+*   **Génération de Tâches** : Pour chaque application de la liste, il crée :
+    1.  Une tâche manuelle de déploiement (`xlrelease.Task`).
+    2.  Une tâche scriptée Jython de validation (`xlrelease.ScriptTask`) et **lui injecte un code Python dynamique** spécifique à l'application.
 
 ---
 
-## 🛠️ Guide de Mise en Place Étape par Étape (Via Interface Web)
+## 🚀 Guide de Configuration Manuel (Étape par Étape)
 
-Puisque vous ne pouvez pas utiliser la console d'administration, voici comment créer votre pipeline en 5 minutes depuis l'interface web de Digital.ai Release :
+Puisque vous chargez vos templates manuellement sur votre serveur Digital.ai Release via l'IHM web, voici comment mettre en place cette Étape 1 en moins de 3 minutes :
 
-### Étape 1 : Créer vos fichiers sur GitLab
-Créez un dépôt GitLab (ex: `devops/deploy-orchestrator`) et déposez à la racine les fichiers :
-1.  `init.py`
-2.  `main.py`
-3.  `deploy_argocd.py`
-4.  `deploy_custom.py`
-5.  `common.py`
+### Étape 1 : Créer le Template dans l'IHM
+1.  Dans votre dossier Digital.ai, cliquez sur **Templates** -> **Add Template** -> **New Template**.
+2.  Nommez le template : `Template-Generateur-Dynamique`.
 
-### Étape 2 : Créer le Template dans Digital.ai Release (Interface Web)
-1.  Allez dans votre **Dossier parent** (où se trouvent déjà vos Folder Variables).
-2.  Cliquez sur **Templates** -> **Add Template** -> **New Template**.
-3.  Nommez votre template, par exemple : `Template-Deploiement-Dynamique`.
+### Étape 2 : Déclarer les variables de démarrage
+Dans l'onglet **Variables** de votre template, ajoutez les deux variables suivantes :
+1.  **`APPS_TO_DEPLOY`** (Type : String) :
+    *   *Label* : `Liste des applications à déployer`
+    *   *Description* : `Séparez les applications par des virgules (ex: api-gateway, auth-service)`
+    *   Cochez **"Show on release start"** et **"Required"**.
+2.  **`DEPLOY_ENVIRONMENT`** (Type : String) :
+    *   *Label* : `Environnement de destination`
+    *   *Description* : `Ex: staging, production`
+    *   *Valeur par défaut* : `staging`
+    *   Cochez **"Show on release start"** et **"Required"**.
 
-### Étape 3 : Configurer les Variables du Template
-Dans l'onglet **Variables** de votre template, ajoutez les variables suivantes :
-
-#### A. Variables de connexion GitLab (Héritées de votre Dossier) :
-*   `GITLAB_URL` (Type: String) ➔ Valeur par défaut : `${folder.GITLAB_URL}`
-*   `GITLAB_TOKEN` (Type: Password) ➔ Valeur par défaut : `${folder.GITLAB_TOKEN}`
-*   `GITLAB_PROJECT_ID` (Type: String) ➔ Valeur par défaut : Nom ou ID numérique de votre dépôt GitLab (ex: `devops/deploy-orchestrator`)
-*   `GITLAB_BRANCH` (Type: String) ➔ Valeur par défaut : `main`
-
-#### B. Variables de connexion ArgoCD (Héritées de votre Dossier) :
-*   `ARGOCD_URL` (Type: String) ➔ Valeur par défaut : `${folder.ARGOCD_URL}`
-*   `ARGOCD_TOKEN` (Type: Password) ➔ Valeur par défaut : `${folder.ARGOCD_TOKEN}`
-*   `ARGOCD_USER` (Type: String) ➔ Valeur par défaut : `${folder.ARGOCD_USER}` (facultatif)
-*   `ARGOCD_PASS` (Type: Password) ➔ Valeur par défaut : `${folder.ARGOCD_PASS}` (facultatif)
-
-#### C. Variables de la Release (Demandées à l'opérateur ou passées par GitLab à l'initialisation) :
-*   `APP_NAME` (Type: String, Cochez *"Show on release start"*, requis)
-*   `APP_VERSION` (Type: String, Cochez *"Show on release start"*, requis)
-*   `TARGET_ENVIRONMENT` (Type: String, Cochez *"Show on release start"*, Valeur : `staging`)
-*   `DEPLOY_TYPE` (Type: String, Cochez *"Show on release start"*, Valeur : `argocd`)
+### Étape 3 : Ajouter la tâche d'amorçage
+1.  Dans la première phase par défaut de votre template, créez une tâche de type **Script** (Jython Script).
+2.  Nommez la tâche : `Générateur de Tâches Dynamiques`.
+3.  **Copiez-collez l'intégralité du contenu du fichier `generate_deployment_tasks.py`** dans l'éditeur de script.
+4.  Enregistrez.
 
 ---
 
-### Étape 4 : Ajouter la Tâche d'Exécution
-1.  Dans la vue de conception de votre template, créez une phase unique appelée `Déploiement Applicatif`.
-2.  Ajoutez une tâche dans cette phase.
-3.  Sélectionnez le type de tâche : **Script** (ou **Jython Script** selon la terminologie de votre version).
-4.  Nommez la tâche : `Orchestrateur Python GitLab`.
-5.  Ouvrez l'éditeur de script de la tâche et **collez l'intégralité du contenu du fichier `bootstrap.py`** que j'ai généré dans votre workspace.
-6.  Enregistrez.
+## 🎯 Comment tester ?
 
----
-
-## 🎯 Comment fonctionne le `bootstrap.py` sous le capot ?
-
-Lorsque votre release démarre :
-1.  Le script de bootstrap s'exécute dans l'interpréteur de Digital.ai.
-2.  Il utilise les variables `GITLAB_URL` et `GITLAB_TOKEN` (qu'il récupère de son contexte) pour appeler l'API GitLab.
-3.  Il télécharge le code source brut de `common.py`, `init.py`, `deploy_argocd.py` et `main.py`.
-4.  Il crée un dossier d'exécution virtuel en mémoire (`tempfile.mkdtemp()`) sur le serveur, écrit les fichiers téléchargés dedans et ajoute ce répertoire au `sys.path` de l'interpréteur.
-5.  Il fait un simple `import main` puis `main.run()`.
-6.  **`init.py`** se charge d'instancier toutes vos variables de dossier dans un objet Python propre que vos scripts consomment de façon modulaire.
-
----
-
-## 💎 Avantages exceptionnels de cette approche :
-
-1.  **Maintenance ZÉRO côté Digital.ai** : Vous n'aurez plus jamais besoin d'éditer ou de réimporter le template sur Digital.ai Release. Si vous souhaitez modifier l'enchaînement, ajouter une étape de test, ou changer la boucle de Health Check, vous modifiez simplement vos fichiers Python sur GitLab !
-2.  **Versioning & Audit complet** : Tout l'historique de votre code de déploiement est versionné sur Git, avec historique des modifications et processus de Merge Requests.
-3.  **Aucun privilège d'administration requis** : Vous contournez la contrainte de la ligne de commande `xl apply` tout en conservant une approche Deployment-as-Code d'excellence !
+1.  Cliquez sur **New Release** à partir de votre template.
+2.  Renseignez les variables :
+    *   `APPS_TO_DEPLOY` = `api-gateway, auth-service, portal-web`
+    *   `DEPLOY_ENVIRONMENT` = `staging`
+3.  Démarrez la release.
+4.  Dès que la tâche `Générateur de Tâches Dynamiques` s'exécute :
+    *   Une nouvelle phase `Déploiement Dynamique - [STAGING]` va apparaître en dessous.
+    *   Elle contiendra **6 tâches créées automatiquement** (2 par application) !
