@@ -1,0 +1,20 @@
+# ==============================================================================
+# INVENTAIRE DES COMPOSANTS ET ENVIRONNEMENTS (components.yaml)
+# Stocké sur GitLab — Source de vérité pour l'orchestrateur dynamique
+# ==============================================================================
+
+- name: payment-service
+  type: argocd
+  environments: staging, production
+  argocd_app: payment-service-app
+
+- name: auth-service
+  type: argocd
+  environments: staging, production
+  argocd_app: auth-service-app
+
+- name: portal-web
+  type: custom_api
+  environments: production
+  script_file: scripts/deploy_custom.py
+  deploy_url: https://api.production.internal/deploy
