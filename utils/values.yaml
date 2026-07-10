@@ -1,0 +1,172 @@
+global:
+  elasticsearch:
+    enabled: true
+    url: "https://mon-es-externe.example.com:9200"
+
+elasticsearch:
+  enabled: false
+
+optimize:
+  enabled: false   # active si nécessaire
+
+identity:
+  enabled: true
+
+connectors:
+  enabled: true
+
+# -------------------------------------------------------------------
+# Blocs réutilisables
+# -------------------------------------------------------------------
+x-vault-volumes: &vaultVolumes
+  - name: vault-config
+    configMap:
+      name: camunda-vault-agent
+      defaultMode: 0555
+  - name: vault-secrets
+    emptyDir:
+      medium: Memory
+
+x-vault-mounts: &vaultMounts
+  - name: vault-config
+    mountPath: /vault/config
+    readOnly: true
+  - name: vault-secrets
+    mountPath: /vault/secrets
+
+x-vault-init: &vaultInit
+  name: vault-agent-init
+  image: hashicorp/vault:1.17.5
+  imagePullPolicy: IfNotPresent
+  args:
+    - agent
+    - -config=/vault/config/init.hcl
+  volumeMounts: *vaultMounts
+
+x-vault-sidecar: &vaultSidecar
+  name: vault-agent
+  image: hashicorp/vault:1.17.5
+  imagePullPolicy: IfNotPresent
+  args:
+    - agent
+    - -config=/vault/config/sidecar.hcl
+  volumeMounts: *vaultMounts
+
+# -------------------------------------------------------------------
+# ZEEBE
+# -------------------------------------------------------------------
+zeebe:
+  extraInitContainers:
+    - *vaultInit
+
+  extraContainers:
+    - *vaultSidecar
+
+  extraVolumes: *vaultVolumes
+
+  extraVolumeMounts: *vaultMounts
+
+  env:
+    - name: ES_URL
+      value: "https://mon-es-externe.example.com:9200"
+
+  command:
+    - /vault/config/wrapper.sh
+  args:
+    - zeebe
+    - /usr/local/zeebe/bin/broker
+
+# -------------------------------------------------------------------
+# OPERATE
+# -------------------------------------------------------------------
+operate:
+  extraInitContainers:
+    - *vaultInit
+
+  extraContainers:
+    - *vaultSidecar
+
+  extraVolumes: *vaultVolumes
+
+  extraVolumeMounts: *vaultMounts
+
+  env:
+    - name: ES_URL
+      value: "https://mon-es-externe.example.com:9200"
+
+  command:
+    - /vault/config/wrapper.sh
+  args:
+    - operate
+    - /usr/local/operate/bin/operate
+
+# -------------------------------------------------------------------
+# TASKLIST
+# -------------------------------------------------------------------
+tasklist:
+  extraInitContainers:
+    - *vaultInit
+
+  extraContainers:
+    - *vaultSidecar
+
+  extraVolumes: *vaultVolumes
+
+  extraVolumeMounts: *vaultMounts
+
+  env:
+    - name: ES_URL
+      value: "https://mon-es-externe.example.com:9200"
+
+  command:
+    - /vault/config/wrapper.sh
+  args:
+    - tasklist
+    - /usr/local/tasklist/bin/tasklist
+
+# -------------------------------------------------------------------
+# OPTIMIZE (optionnel)
+# -------------------------------------------------------------------
+# optimize:
+#   enabled: true
+#   extraInitContainers:
+#     - *vaultInit
+#   extraContainers:
+#     - *vaultSidecar
+#   extraVolumes: *vaultVolumes
+#   extraVolumeMounts: *vaultMounts
+#   env:
+#     - name: ES_URL
+#       value: "https://mon-es-externe.example.com:9200"
+#     - name: ES_HOST
+#       value: "mon-es-externe.example.com"
+#     - name: ES_PORT
+#       value: "9200"
+#   command:
+#     - /vault/config/wrapper.sh
+#   args:
+#     - optimize
+#     - /usr/local/optimize/bin/optimize
+
+
+x-vault-volumes: &vaultVolumes
+  - name: vault-config
+    configMap:
+      name: camunda-vault-agent
+      defaultMode: 0555
+  - name: vault-secrets
+    emptyDir:
+      medium: Memory
+  - name: vault-tls
+    secret:
+      secretName: vault-ca-cert
+
+x-vault-mounts: &vaultMounts
+  - name: vault-config
+    mountPath: /vault/config
+    readOnly: true
+  - name: vault-secrets
+    mountPath: /vault/secrets
+  - name: vault-tls
+    mountPath: /vault/tls
+    readOnly: true

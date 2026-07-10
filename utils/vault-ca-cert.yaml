@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: vault-ca-cert
+  namespace: camunda
+type: Opaque
+data:
+  ca.crt: <BASE64_CA_CERT>

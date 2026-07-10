@@ -1,0 +1,143 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: camunda-vault-agent
+  namespace: camunda
+data:
+  init.hcl: |
+    exit_after_auth = true
+    pid_file = "/tmp/vault-agent-init.pid"
+
+    vault {
+      address = "https://vault.example.com:8200"
+      # si besoin :
+      # ca_cert = "/vault/tls/ca.crt"
+    }
+
+    auto_auth {
+      method "kubernetes" {
+        mount_path = "auth/kubernetes"
+        config = {
+          role = "camunda-components"
+        }
+      }
+
+      sink "file" {
+        config = {
+          path = "/home/vault/.token"
+        }
+      }
+    }
+
+    template_config {
+      static_secret_render_interval = "5m"
+    }
+
+    template {
+      source      = "/vault/config/es.ctmpl"
+      destination = "/vault/secrets/es.env"
+      perms       = 0400
+    }
+
+  sidecar.hcl: |
+    pid_file = "/tmp/vault-agent.pid"
+
+    vault {
+      address = "https://vault.example.com:8200"
+      # si besoin :
+      # ca_cert = "/vault/tls/ca.crt"
+    }
+
+    auto_auth {
+      method "kubernetes" {
+        mount_path = "auth/kubernetes"
+        config = {
+          role = "camunda-components"
+        }
+      }
+
+      sink "file" {
+        config = {
+          path = "/home/vault/.token"
+        }
+      }
+    }
+
+    template_config {
+      static_secret_render_interval = "5m"
+    }
+
+    template {
+      source      = "/vault/config/es.ctmpl"
+      destination = "/vault/secrets/es.env"
+      perms       = 0400
+    }
+
+  es.ctmpl: |
+    {{- with secret "camunda/data/elasticsearch" -}}
+    ES_USERNAME="{{ .Data.data.username }}"
+    ES_PASSWORD="{{ .Data.data.password }}"
+    {{- end }}
+
+  wrapper.sh: |
+    #!/bin/sh
+    set -eu
+
+    component="$1"
+    shift
+
+    echo "[wrapper] component=${component}"
+
+    timeout=120
+    waited=0
+    until [ -s /vault/secrets/es.env ]; do
+      if [ "$waited" -ge "$timeout" ]; then
+        echo "[wrapper] timeout waiting for /vault/secrets/es.env"
+        exit 1
+      fi
+      echo "[wrapper] waiting for vault rendered secret..."
+      sleep 2
+      waited=$((waited + 2))
+    done
+
+    set -a
+    . /vault/secrets/es.env
+    set +a
+
+    : "${ES_URL:?ES_URL must be set}"
+
+    case "$component" in
+      zeebe)
+        export ZEEBE_BROKER_EXPORTERS_ELASTICSEARCH_ARGS_URL="${ES_URL}"
+        export ZEEBE_BROKER_EXPORTERS_ELASTICSEARCH_ARGS_AUTHENTICATION_USERNAME="${ES_USERNAME}"
+        export ZEEBE_BROKER_EXPORTERS_ELASTICSEARCH_ARGS_AUTHENTICATION_PASSWORD="${ES_PASSWORD}"
+        ;;
+      operate)
+        export CAMUNDA_OPERATE_ELASTICSEARCH_URL="${ES_URL}"
+        export CAMUNDA_OPERATE_ELASTICSEARCH_USERNAME="${ES_USERNAME}"
+        export CAMUNDA_OPERATE_ELASTICSEARCH_PASSWORD="${ES_PASSWORD}"
+        export CAMUNDA_OPERATE_ZEEBE_ELASTICSEARCH_URL="${ES_URL}"
+        export CAMUNDA_OPERATE_ZEEBE_ELASTICSEARCH_USERNAME="${ES_USERNAME}"
+        export CAMUNDA_OPERATE_ZEEBE_ELASTICSEARCH_PASSWORD="${ES_PASSWORD}"
+        ;;
+      tasklist)
+        export CAMUNDA_TASKLIST_ELASTICSEARCH_URL="${ES_URL}"
+        export CAMUNDA_TASKLIST_ELASTICSEARCH_USERNAME="${ES_USERNAME}"
+        export CAMUNDA_TASKLIST_ELASTICSEARCH_PASSWORD="${ES_PASSWORD}"
+        export CAMUNDA_TASKLIST_ZEEBE_ELASTICSEARCH_URL="${ES_URL}"
+        export CAMUNDA_TASKLIST_ZEEBE_ELASTICSEARCH_USERNAME="${ES_USERNAME}"
+        export CAMUNDA_TASKLIST_ZEEBE_ELASTICSEARCH_PASSWORD="${ES_PASSWORD}"
+        ;;
+      optimize)
+        export CAMUNDA_OPTIMIZE_ELASTICSEARCH_HOST="${ES_HOST}"
+        export CAMUNDA_OPTIMIZE_ELASTICSEARCH_PORT="${ES_PORT}"
+        export CAMUNDA_OPTIMIZE_ELASTICSEARCH_SECURITY_USERNAME="${ES_USERNAME}"
+        export CAMUNDA_OPTIMIZE_ELASTICSEARCH_SECURITY_PASSWORD="${ES_PASSWORD}"
+        ;;
+      *)
+        echo "[wrapper] unknown component: $component"
+        exit 1
+        ;;
+    esac
+
+    exec "$@"
