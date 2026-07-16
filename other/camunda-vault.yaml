@@ -1,0 +1,166 @@
+global:
+  # Désactivation des bases internes pour utiliser tes instances externes IBM Cloud
+  elasticsearch:
+    url: "https://votre-elasticsearch-ibm-cloud:9200"
+    # L'authentification par secret K8s existant est désactivée car l'application va lire
+    # directement le fichier de propriétés généré par le Vault Agent.
+    auth:
+      username: ""
+      password: ""
+
+postgresql:
+  enabled: false # PostgreSQL interne désactivé
+
+# Configuration du composant Camunda Identity avec son Sidecar explicite
+identity:
+  # 1. Déclaration des volumes partagés
+  extraVolumes:
+    - name: vault-secrets
+      emptyDir:
+        medium: Memory # Stockage exclusif en RAM pour une sécurité maximale
+    - name: vault-config
+      configMap:
+        name: vault-agent-config
+
+  # 2. Montage du volume dans le conteneur applicatif principal Camunda Identity
+  extraVolumeMounts:
+    - name: vault-secrets
+      mountPath: /vault/secrets
+
+  # 3. Init Container : Récupère les secrets initiaux avant que l'application ne démarre
+  # Cela garantit que les fichiers .properties existent dès le premier milliseconde du lancement de Camunda
+  extraInitContainers:
+    - name: vault-agent-init
+      image: hashicorp/vault:1.15.0
+      args:
+        - "agent"
+        - "-config=/etc/vault/vault-agent-config.hcl"
+        - "-exit-after-auth" # S'arrête dès que la première écriture est complétée
+      env:
+        - name: VAULT_ADDR
+          value: "https://votre-instance-vault:8200" # URL de ton Vault
+      volumeMounts:
+        - name: vault-secrets
+          mountPath: /vault/secrets
+        - name: vault-config
+          mountPath: /etc/vault
+
+  # 4. Sidecar Container : Reste actif en tâche de fond pour renouveler automatiquement
+  # les tokens Vault et mettre à jour les credentials PostgreSQL/Elasticsearch lors des rotations
+  extraContainers:
+    - name: vault-agent-sidecar
+      image: hashicorp/vault:1.15.0
+      args:
+        - "agent"
+        - "-config=/etc/vault/vault-agent-config.hcl"
+      env:
+        - name: VAULT_ADDR
+          value: "https://votre-instance-vault:8200"
+      volumeMounts:
+        - name: vault-secrets
+          mountPath: /vault/secrets
+        - name: vault-config
+          mountPath: /etc/vault
+
+
+
+identity:
+  env:
+    - name: SPRING_CONFIG_ADDITIONAL_LOCATION
+      value: "file:/vault/secrets/postgres.properties,file:/vault/secrets/elastic.properties"
+    
+    # Configuration de l'hôte et de la base PostgreSQL externe
+    - name: SPRING_DATASOURCE_URL
+      value: "jdbc:postgresql://votre-host-postgres-ibm-cloud:5432/camunda"
+
+
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-agent-config
+  namespace: camunda
+data:
+  vault-agent-config.hcl: |
+    vault {
+      # L'adresse sera injectée dynamiquement par la variable d'environnement VAULT_ADDR du Pod
+    }
+
+    auto_auth {
+      method "kubernetes" {
+        mount_path = "auth/kubernetes"
+        config = {
+          role = "camunda-elastic-role"
+        }
+      }
+    }
+
+    # --- TEMPLATE 1 : CREDENTIALS POSTGRESQL ---
+    # Génère un fichier clé=valeur compatible avec Spring Boot
+    template {
+      contents = <<EOH
+      {{ with secret "secret/data/database" }}
+      # Si les secrets proviennent du moteur d'API Key / KV statique, ou ajusté selon ton chemin dynamique :
+      {{ end }}
+      {{ with secret "database/creds/DBA_PG_PG_002_I_01" }}
+      spring.datasource.username={{ .Data.username }}
+      spring.datasource.password={{ .Data.password }}
+      {{ end }}
+      EOH
+      destination = "/vault/secrets/postgres.properties"
+    }
+
+    # --- TEMPLATE 2 : CREDENTIALS ELASTICSEARCH ---
+    template {
+      contents = <<EOH
+      {{ with secret "database/creds/ADM_DMZ_ES_ES_002" }}
+      camunda.identity.elasticsearch.username={{ .Data.username }}
+      camunda.identity.elasticsearch.password={{ .Data.password }}
+      {{ end }}
+      EOH
+      destination = "/vault/secrets/elastic.properties"
+    }
+
+
+
+identity:
+  serviceAccount:
+    # 1. On s'assure de la création du ServiceAccount
+    create: true
+    # 2. Son nom doit correspondre EXACTEMENT à celui déclaré dans le rôle Vault
+    name: "camunda-service-account" 
+
+
+
+# Solution Complète : Intégration Sécurisée Vault & Camunda 8 (Sans secrets K8s & Sans Annotations)
+
+Cette solution utilise un volume partagé en mémoire (`emptyDir` RAM) et un pattern Sidecar explicite pour récupérer et renouveler les identifiants PostgreSQL et Elasticsearch de manière ultra-sécurisée.
+
+---
+
+## 1. Configuration Vault Agent (ConfigMap : `vault-agent-config.yaml`)
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-agent-config
+  namespace: camunda
+data:
+  vault-agent-config.hcl: |
+    vault {
+      # L'adresse est injectée dynamiquement par la variable d'environnement VAULT_ADDR du Pod
+    }
+
+    auto_auth {
+      method "kubernetes" {
+        mount_path = "auth/kubernetes"
+        config = {
+          role = "camunda-elastic-role"
+        }
+      }
+    }
+
+    # --- TEMPLATE 1 : CREDENTIALS POSTGRESQL ---
+    template {
+      contents = <<EOH "" "-config="/etc/vault/vault-agent-config.hcl"" "-exit-after-auth" "agent" "camunda-service-account" "database/creds/ADM_DMZ_ES_ES_002" "database/creds/DBA_PG_PG_002_I_01" "file:/vault/secrets/postgres.properties,file:/vault/secrets/elastic.properties" "https://votre-elasticsearch-ibm-cloud:9200" "https://votre-instance-vault:8200" "jdbc:postgresql://votre-host-postgres-ibm-cloud:5432/camunda" # ## ### 'jsonpath="{.clusters[0].cluster.server}')" (CLI (Stockage (`camunda-policy.hcl`) (`values.yaml`) *Appliquer - --- --minify --output .Data.password .Data.username /etc/vault /vault/secrets 1. 2 2. 3. 4. 8 : :* A Association B C CREDENTIALS Camunda Commandes) Configuration Configurer Container Créer Côté Déclaration ELASTICSEARCH EOH Garantit Gère HashiCorp Helm Identity Init Injection K8S_HOST="$(kubectl" K8s Kubernetes Lier Memory Montage Policy RAM Récupérer SPRING_CONFIG_ADDITIONAL_LOCATION SPRING_DATASOURCE_URL Server ServiceAccount Sidecar TEMPLATE VAULT_ADDR Vault \ ``` ```bash ```hcl ```yaml args: auth auth/kubernetes/config auth/kubernetes/role/camunda-elastic-role auth: autorisé bound_service_account_names="camunda-service-account" bound_service_account_namespaces="camunda" camunda-policy camunda-policy.hcl camunda.identity.elasticsearch.password="{{" camunda.identity.elasticsearch.username="{{" capabilities="["read"]" charger cluster config configMap: conteneur contents="<<EOH" create: d'authentification d'environnement dans de des destination="/vault/secrets/elastic.properties" du dès démarrage elasticsearch: emptyDir: en enable enabled: end env: extraContainers: extraInitContainers: extraVolumeMounts: extraVolumes: false fichiers fond global: hashicorp/vault:1.15.0 identity: image: kubernetes kubernetes_host="${K8S_HOST}" l'API l'IP/Hôte la le les medium: mountPath: méthode name: par partagés password: path policies="camunda-policy" policy postgresql: pour principal propriétés présence rotation secret secrets serviceAccount: spring.datasource.password="{{" spring.datasource.username="{{" template ton true ttl="1h" tâche uniquement) url: username: value: variables vault vault-agent-config vault-agent-init vault-agent-sidecar vault-config vault-secrets view volume volumeMounts: volumes with write { {{ } }} Étape à>
